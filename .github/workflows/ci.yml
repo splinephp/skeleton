@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5']
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up PHP ${{ matrix.php }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          extensions: intl, pdo_sqlite
+
+      # install, not update: composer create-project installs from the
+      # committed lock file, so that is what CI has to prove works.
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist --optimize-autoloader
+
+      - name: Run tests
+        run: composer test:par
+
+  phpstan:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          coverage: none
+          extensions: intl, pdo_sqlite
+
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist --optimize-autoloader
+
+      - name: Run PHPStan
+        run: composer stan
+
+  # The README's getting-started steps, end to end, against a real server:
+  # session cookies, session id migration on login, and logout over HTTP —
+  # what the in-process feature tests cannot see.
+  smoke:
+    runs-on: ubuntu-latest
+
+    env:
+      SMOKE_EMAIL: ci@example.com
+      SMOKE_PASSWORD: ci-password
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          coverage: none
+          extensions: intl, pdo_sqlite
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 'lts/*'
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          composer install --no-interaction --no-progress --prefer-dist --optimize-autoloader
+          npm ci
+
+      - name: Build assets
+        run: npm run build
+
+      - name: Configure the environment
+        run: |
+          cp .env.example .env
+          php -r "echo 'REMEMBER_ME_SECRET=' . bin2hex(random_bytes(32)) . PHP_EOL;" >> .env
+
+      - name: Migrate the database and create a user
+        run: |
+          php bin/console migrations:migrate --no-interaction
+          php bin/console app:add-user "$SMOKE_EMAIL" "$SMOKE_PASSWORD"
+
+      - name: Start the server
+        run: |
+          php -S 127.0.0.1:8000 -t public router.php > var/server.log 2>&1 &
+          for i in $(seq 1 20); do
+            curl -s -o /dev/null http://127.0.0.1:8000/login && exit 0
+            sleep 0.5
+          done
+          echo "server did not start" >&2
+          exit 1
+
+      - name: Run the login smoke test
+        run: bash tests/smoke/login-flow.sh "$SMOKE_EMAIL" "$SMOKE_PASSWORD"
+
+      - name: Show the server and application logs
+        if: failure()
+        run: |
+          cat var/server.log || true
+          cat storage/logs/*.log || true
