@@ -17,7 +17,7 @@
     ],
     "require": {
         "php": "^8.4",
-        "spline/framework": "^0.1",
+        "spline/framework": "^0.2",
         "spline/http": "^0.1"
     },
     "require-dev": {

@@ -32,8 +32,8 @@ jobs:
           coverage: none
           extensions: intl, pdo_sqlite
 
-      # install, not update: composer create-project installs from the
-      # committed lock file, so that is what CI has to prove works.
+      # There is no composer.lock in this repository: composer create-project
+      # resolves the newest allowed versions, and so does CI.
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist --optimize-autoloader
 
